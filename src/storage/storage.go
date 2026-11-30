@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	_ "github.com/mattn/go-sqlite3"
 )
@@ -123,6 +124,13 @@ func (s *Storage) GetMessages(account string, limit, offset int, filters map[str
 		whereClause += " AND timestamp >= ?"
 		args = append(args, since)
 	}
+	// since_id is an exclusive cursor on the row id: consumers (event-lab
+	// gateway, signal-mcp-server) advance it past the last processed row so
+	// bursts sharing one timestamp cannot be skipped by a timestamp cursor.
+	if sinceID, ok := filters["since_id"]; ok {
+		whereClause += " AND id > ?"
+		args = append(args, sinceID)
+	}
 	if until, ok := filters["until"]; ok {
 		whereClause += " AND timestamp <= ?"
 		args = append(args, until)
@@ -146,13 +154,22 @@ func (s *Storage) GetMessages(account string, limit, offset int, filters map[str
 		return nil, 0, fmt.Errorf("failed to count messages: %w", err)
 	}
 
+	// Stable total order: timestamp alone is not unique (a burst can share
+	// one second), so id is the tiebreaker in both directions.
+	dir := "DESC"
+	if order, ok := filters["order"]; ok {
+		if strings.EqualFold(fmt.Sprint(order), "asc") {
+			dir = "ASC"
+		}
+	}
+
 	query := fmt.Sprintf(`
 		SELECT id, account, timestamp, sender, recipient, group_id, message_type, body, attachments, reaction, edit_history, envelope_json, read, created_at
 		FROM messages
 		WHERE %s
-		ORDER BY timestamp DESC
+		ORDER BY timestamp %s, id %s
 		LIMIT ? OFFSET ?
-	`, whereClause)
+	`, whereClause, dir, dir)
 	args = append(args, limit, offset)
 
 	rows, err := s.db.Query(query, args...)

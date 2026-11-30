@@ -19,6 +19,8 @@ import (
 // @Param offset query int false "Offset for pagination" default(0)
 // @Param since query int false "Filter by timestamp (unix seconds, inclusive)"
 // @Param until query int false "Filter by timestamp (unix seconds, inclusive)"
+// @Param since_id query int false "Exclusive cursor on the message row id"
+// @Param order query string false "Sort order by timestamp and id" enums(asc,desc) default(desc)
 // @Param sender query string false "Filter by sender"
 // @Param group query string false "Filter by group ID"
 // @Param type query string false "Filter by message type (text, attachment, reaction, edit)"
@@ -45,6 +47,21 @@ func (a *Api) GetMessages(c *gin.Context) {
 	}
 
 	filters := make(map[string]interface{})
+	if sinceID := c.Query("since_id"); sinceID != "" {
+		cursor, err := strconv.ParseInt(sinceID, 10, 64)
+		if err != nil || cursor < 0 {
+			c.JSON(400, Error{Msg: "Couldn't process request - since_id must be a non-negative integer"})
+			return
+		}
+		filters["since_id"] = cursor
+	}
+	if order := c.Query("order"); order != "" {
+		if order != "asc" && order != "desc" {
+			c.JSON(400, Error{Msg: "Couldn't process request - order must be 'asc' or 'desc'"})
+			return
+		}
+		filters["order"] = order
+	}
 	if since := c.Query("since"); since != "" {
 		filters["since"] = since
 	}

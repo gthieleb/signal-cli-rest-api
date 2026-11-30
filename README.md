@@ -129,8 +129,10 @@ curl -X GET 'http://localhost:8080/v1/messages/+NUMBER?limit=100&offset=0'
 Query parameters:
 - `limit` - Max results (1-1000, default: 100)
 - `offset` - Pagination offset (default: 0)
-- `since` - Filter by timestamp (unix seconds)
-- `until` - Filter by timestamp (unix seconds)
+- `since` - Filter by timestamp (unix seconds, inclusive)
+- `until` - Filter by timestamp (unix seconds, inclusive)
+- `since_id` - Exclusive cursor on the message row id; pass the id of the last processed message to continue without gaps (recommended for pollers)
+- `order` - Sort order over `(timestamp, id)`: `asc` or `desc` (default: `desc`)
 - `sender` - Filter by sender number
 - `group` - Filter by group ID
 - `type` - Filter by type (text, attachment, reaction, edit)
