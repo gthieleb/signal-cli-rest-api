@@ -173,15 +173,22 @@ func (r *JsonRpc2Client) getRaw(command string, account *string, args interface{
 
 	log.Debug("json-rpc command: ", string(fullCommandBytes))
 
-	_, err = r.conn.Write([]byte(string(fullCommandBytes) + "\n"))
-	if err != nil {
-		return "", err
-	}
-
+	// Register the waiter before the request goes on the wire: a daemon that
+	// answers within microseconds would otherwise hit ReceiveData before the
+	// channel exists, the reply would be dropped, and the caller would wait
+	// out the full timeout.
 	responseChan := make(chan JsonRpc2MessageResponse)
 	r.receivedResponsesMutex.Lock()
 	r.receivedResponsesById[u.String()] = responseChan
 	r.receivedResponsesMutex.Unlock()
+
+	_, err = r.conn.Write([]byte(string(fullCommandBytes) + "\n"))
+	if err != nil {
+		r.receivedResponsesMutex.Lock()
+		delete(r.receivedResponsesById, u.String())
+		r.receivedResponsesMutex.Unlock()
+		return "", err
+	}
 
 	// Response timeout: a hung daemon must not leak the caller forever
 	// (json-rpc has no read deadline on the raw conn). Failure cleanup
@@ -315,7 +322,12 @@ func (r *JsonRpc2Client) ReceiveData(number string, receiveWebhookUrl string) {
 		err = json.Unmarshal([]byte(str), &resp2)
 		if err == nil {
 			if resp2.Id != "" {
-				if responseChan, ok := r.receivedResponsesById[resp2.Id]; ok {
+				// Same mutex as the registration and cleanup in getRaw: the
+				// map is shared with the sender side of the call.
+				r.receivedResponsesMutex.Lock()
+				responseChan, ok := r.receivedResponsesById[resp2.Id]
+				r.receivedResponsesMutex.Unlock()
+				if ok {
 					responseChan <- resp2
 				}
 			}
