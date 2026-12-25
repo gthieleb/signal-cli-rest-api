@@ -7,6 +7,10 @@ import (
 	"testing"
 )
 
+// Registered once per process: a flag.String inside the test function panics on
+// the second repetition (`flag redefined`) when the suite runs with -count>1.
+var attachmentTmp = flag.String("attachment-tmp-dir", string(os.PathSeparator)+"tmp"+string(os.PathSeparator), "Attachment tmp directory")
+
 func Test_Attachment_ExtractMetadata_ShouldPrepareDataFor_toDataForSignal(t *testing.T) {
 	testCases := []struct {
 		nameTest             string
@@ -46,8 +50,6 @@ func Test_Attachment_ExtractMetadata_ShouldPrepareDataFor_toDataForSignal(t *tes
 			"-base64 +data +filename", "data:someData;filename=file.name;INVALIDMTIzNDU=", false, "data:someData;filename=file.name;INVALIDMTIzNDU=", false, "", "", "data:someData;filename=file.name;INVALIDMTIzNDU=",
 		},
 	}
-
-	attachmentTmp := flag.String("attachment-tmp-dir", string(os.PathSeparator)+"tmp"+string(os.PathSeparator), "Attachment tmp directory")
 
 	for _, tt := range testCases {
 		t.Run(tt.nameTest, func(t *testing.T) {
