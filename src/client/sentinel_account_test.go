@@ -26,11 +26,10 @@ func recvWithin[T any](t *testing.T, ch <-chan T, what string) T {
 }
 
 // waitForResponseRegistration blocks until getRaw is waiting for the reply to
-// the request it just sent. getRaw writes the request before it installs the
-// response channel, so a reply that arrives in that window is dropped by
-// ReceiveData and the call then runs into its 30s timeout. The fake daemon in
-// this test answers only after this point, which turns the photo-finish into a
-// deterministic handshake.
+// the request it just sent. getRaw installs the response channel before it
+// writes the request, so the reply can no longer be dropped on arrival; this
+// helper still keeps the fake daemon's answer behind a deliberate handshake
+// instead of a photo finish, which is what made the test flaky before.
 func waitForResponseRegistration(t *testing.T, c *JsonRpc2Client) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

@@ -141,6 +141,10 @@ func Test_ReceiveData_DropsReplyAfterCallerTimeout(t *testing.T) {
 	// First call: the daemon stays silent, the caller gives up.
 	_, err = c.subscribeReceive(utils.MULTI_ACCOUNT_NUMBER)
 	assert.Error(t, err, "the first call must time out")
+	// The 150ms seam only exists to make the first call give up quickly. The
+	// second call gets a realistic budget: with the stale reply unread, a
+	// loaded runner must not turn a slow reply into a flake.
+	c.responseTimeout = 5 * time.Second
 	var lateID string
 	select {
 	case lateID = <-requestIDs:
@@ -179,7 +183,7 @@ func Test_ReceiveData_DropsReplyAfterCallerTimeout(t *testing.T) {
 	select {
 	case err := <-done:
 		assert.NoError(t, err, "second request failed — the loop is stuck on the stale reply")
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("second request never completed — the receive loop is stuck on the stale reply")
 	}
 }

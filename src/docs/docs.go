@@ -1776,7 +1776,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Exclusive cursor on the message row id",
+                        "description": "Exclusive cursor on the message row id; with since_id rows are ordered by id, so a gap-free walk needs order=asc",
                         "name": "since_id",
                         "in": "query"
                     },
@@ -1787,7 +1787,7 @@ const docTemplate = `{
                         ],
                         "type": "string",
                         "default": "desc",
-                        "description": "Sort order by timestamp and id",
+                        "description": "Sort order: by id when since_id is set, otherwise by timestamp and id (default desc returns the newest rows above the cursor first)",
                         "name": "order",
                         "in": "query"
                     },

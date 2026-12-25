@@ -19,8 +19,8 @@ import (
 // @Param offset query int false "Offset for pagination" default(0)
 // @Param since query int false "Filter by timestamp (unix seconds, inclusive)"
 // @Param until query int false "Filter by timestamp (unix seconds, inclusive)"
-// @Param since_id query int false "Exclusive cursor on the message row id"
-// @Param order query string false "Sort order by timestamp and id" enums(asc,desc) default(desc)
+// @Param since_id query int false "Exclusive cursor on the message row id; with since_id rows are ordered by id, so a gap-free walk needs order=asc"
+// @Param order query string false "Sort order: by id when since_id is set, otherwise by timestamp and id (default desc returns the newest rows above the cursor first)" enums(asc,desc) default(desc)
 // @Param sender query string false "Filter by sender"
 // @Param group query string false "Filter by group ID"
 // @Param type query string false "Filter by message type (text, attachment, reaction, edit)"

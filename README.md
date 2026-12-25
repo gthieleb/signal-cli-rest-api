@@ -131,8 +131,8 @@ Query parameters:
 - `offset` - Pagination offset (default: 0)
 - `since` - Filter by timestamp (unix seconds, inclusive)
 - `until` - Filter by timestamp (unix seconds, inclusive)
-- `since_id` - Exclusive cursor on the message row id; pass the id of the last processed message to continue without gaps (recommended for pollers)
-- `order` - Sort order over `(timestamp, id)`: `asc` or `desc` (default: `desc`)
+- `since_id` - Exclusive cursor on the message row id; with `since_id` the rows are ordered by `messages.id`, so a gap-free walk needs `since_id` together with `order=asc` (the default `desc` returns the newest rows above the cursor first)
+- `order` - Sort order: with `since_id` by `messages.id`, otherwise by `(timestamp, id)`. `asc` or `desc` (default: `desc`)
 - `sender` - Filter by sender number
 - `group` - Filter by group ID
 - `type` - Filter by type (text, attachment, reaction, edit)
