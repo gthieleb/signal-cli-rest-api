@@ -155,21 +155,28 @@ func (s *Storage) GetMessages(account string, limit, offset int, filters map[str
 	}
 
 	// Stable total order: timestamp alone is not unique (a burst can share
-	// one second), so id is the tiebreaker in both directions.
+	// one second), so id is the tiebreaker in both directions. With a since_id
+	// cursor the cursor column itself must drive the order: a row stored later
+	// can carry an older timestamp, and a timestamp-ordered walk then re-serves
+	// or drops rows.
 	dir := "DESC"
 	if order, ok := filters["order"]; ok {
 		if strings.EqualFold(fmt.Sprint(order), "asc") {
 			dir = "ASC"
 		}
 	}
+	orderBy := fmt.Sprintf("timestamp %s, id %s", dir, dir)
+	if _, ok := filters["since_id"]; ok {
+		orderBy = fmt.Sprintf("id %s", dir)
+	}
 
 	query := fmt.Sprintf(`
 		SELECT id, account, timestamp, sender, recipient, group_id, message_type, body, attachments, reaction, edit_history, envelope_json, read, created_at
 		FROM messages
 		WHERE %s
-		ORDER BY timestamp %s, id %s
+		ORDER BY %s
 		LIMIT ? OFFSET ?
-	`, whereClause, dir, dir)
+	`, whereClause, orderBy)
 	args = append(args, limit, offset)
 
 	rows, err := s.db.Query(query, args...)
@@ -178,7 +185,8 @@ func (s *Storage) GetMessages(account string, limit, offset int, filters map[str
 	}
 	defer rows.Close()
 
-	var messages []Message
+	// An empty JSON array, never null: callers iterate the field directly.
+	messages := make([]Message, 0)
 	for rows.Next() {
 		var msg Message
 		var readInt int

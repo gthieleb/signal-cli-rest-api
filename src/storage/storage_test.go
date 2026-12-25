@@ -327,6 +327,43 @@ func Test_GetMessages_BurstSameTimestampWithoutLoss(t *testing.T) {
 	}
 }
 
+// A since_id walk must be ordered by the cursor column. When one row carries an
+// older timestamp than rows stored before it, timestamp ordering re-serves
+// already seen rows and drops others: the walk is paged by id, so only id order
+// guarantees "every row exactly once".
+func Test_GetMessages_SinceIDWalkCoversOutOfOrderTimestamps(t *testing.T) {
+	s := newTestStorage(t)
+	const acct = "+49123456789"
+	mustStore(t, s, acct, 1000, "first")
+	mustStore(t, s, acct, 3000, "third")
+	mustStore(t, s, acct, 2000, "second")
+	mustStore(t, s, acct, 500, "delayed, older timestamp")
+	const rows = 4
+	const pageSize = 2
+
+	seen := make(map[int64]bool, rows)
+	var cursor int64
+	for round := 0; round < 10; round++ {
+		msgs, _, err := s.GetMessages(acct, pageSize, 0, map[string]interface{}{"since_id": cursor, "order": "asc"})
+		if err != nil {
+			t.Fatalf("round %d: %s", round, err)
+		}
+		if len(msgs) == 0 {
+			break
+		}
+		for _, m := range msgs {
+			if seen[m.ID] {
+				t.Fatalf("round %d returned id %d twice — cursor walk re-reads rows", round, m.ID)
+			}
+			seen[m.ID] = true
+		}
+		cursor = msgs[len(msgs)-1].ID
+	}
+	if len(seen) != rows {
+		t.Fatalf("walk saw %d of %d rows — cursor lost rows", len(seen), rows)
+	}
+}
+
 func Test_StoreMessage_GetMessagesFilterIsolation(t *testing.T) {
 	s := newTestStorage(t)
 

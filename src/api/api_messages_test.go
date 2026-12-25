@@ -118,6 +118,22 @@ func Test_GetMessages_SinceIDQuery(t *testing.T) {
 	}
 }
 
+func Test_GetMessages_EmptyResultIsArray(t *testing.T) {
+	r, _ := newMessageTestServer(t)
+
+	w := getMessages(t, r, "?order=asc")
+	if w.Code != 200 {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %s", err)
+	}
+	if got := string(body["messages"]); got != "[]" {
+		t.Fatalf("messages = %s, wanted [] (empty array, not null)", got)
+	}
+}
+
 func Test_GetMessages_InvalidSinceIDRejected(t *testing.T) {
 	r, st := newMessageTestServer(t)
 	storeTestMessage(t, st, "+49123456789", 1000, "first")

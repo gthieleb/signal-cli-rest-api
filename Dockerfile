@@ -78,7 +78,7 @@ RUN cd /tmp/signal-cli-rest-api-src/docs \
 
 # build signal-cli-rest-api
 RUN cd /tmp/signal-cli-rest-api-src && go build -o signal-cli-rest-api main.go
-RUN cd /tmp/signal-cli-rest-api-src && go test ./client -v && go test ./utils -v && go test ./storage -v
+RUN cd /tmp/signal-cli-rest-api-src && go test ./client -v && go test ./utils -v && go test ./storage -v && go test ./api -v
 
 # build supervisorctl_config_creator
 RUN cd /tmp/signal-cli-rest-api-src/scripts && go build -o jsonrpc2-helper
