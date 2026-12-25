@@ -78,7 +78,8 @@ type JsonRpc2Client struct {
 	receivedResponsesMutex    sync.Mutex
 	receiveSubscriptionsMutex sync.Mutex
 	receiveModeMutex          sync.Mutex
-	manualReceiveModeOverride *bool // test seam; nil = derive from env
+	manualReceiveModeOverride *bool         // test seam; nil = derive from env
+	responseTimeout           time.Duration // test seam; 0 = 30s default
 	address                   string
 }
 
@@ -176,8 +177,10 @@ func (r *JsonRpc2Client) getRaw(command string, account *string, args interface{
 	// Register the waiter before the request goes on the wire: a daemon that
 	// answers within microseconds would otherwise hit ReceiveData before the
 	// channel exists, the reply would be dropped, and the caller would wait
-	// out the full timeout.
-	responseChan := make(chan JsonRpc2MessageResponse)
+	// out the full timeout. One slot of buffer keeps the reply for a waiter
+	// that has registered but not yet reached its receive below, so the
+	// non-blocking send in ReceiveData only ever drops a duplicate reply.
+	responseChan := make(chan JsonRpc2MessageResponse, 1)
 	r.receivedResponsesMutex.Lock()
 	r.receivedResponsesById[u.String()] = responseChan
 	r.receivedResponsesMutex.Unlock()
@@ -193,7 +196,11 @@ func (r *JsonRpc2Client) getRaw(command string, account *string, args interface{
 	// Response timeout: a hung daemon must not leak the caller forever
 	// (json-rpc has no read deadline on the raw conn). Failure cleanup
 	// mirrors the success path so a late reply finds no dangling entry.
-	responseTimeout := time.NewTimer(30 * time.Second)
+	waitTimeout := 30 * time.Second
+	if r.responseTimeout > 0 {
+		waitTimeout = r.responseTimeout
+	}
+	responseTimeout := time.NewTimer(waitTimeout)
 	defer responseTimeout.Stop()
 
 	var resp JsonRpc2MessageResponse
@@ -203,7 +210,7 @@ func (r *JsonRpc2Client) getRaw(command string, account *string, args interface{
 		r.receivedResponsesMutex.Lock()
 		delete(r.receivedResponsesById, u.String())
 		r.receivedResponsesMutex.Unlock()
-		return "", fmt.Errorf("json-rpc request %s timed out after 30s", command)
+		return "", fmt.Errorf("json-rpc request %s timed out after %s", command, waitTimeout)
 	}
 
 	r.receivedResponsesMutex.Lock()
@@ -328,7 +335,15 @@ func (r *JsonRpc2Client) ReceiveData(number string, receiveWebhookUrl string) {
 				responseChan, ok := r.receivedResponsesById[resp2.Id]
 				r.receivedResponsesMutex.Unlock()
 				if ok {
-					responseChan <- resp2
+					// A reply can outlive its waiter (timeout, failed write):
+					// its channel slot stays empty and is collected with the
+					// waiter, so the send must never block. A blocked send
+					// here would time out every later call on the conn.
+					select {
+					case responseChan <- resp2:
+					default:
+						log.Warn("Dropping duplicate json-rpc reply for id ", resp2.Id)
+					}
 				}
 			}
 		} else {

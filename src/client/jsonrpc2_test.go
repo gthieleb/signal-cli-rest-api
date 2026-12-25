@@ -90,6 +90,100 @@ func Test_GetRaw_ImmediateReplyIsNotDropped(t *testing.T) {
 	}
 }
 
+// Test_ReceiveData_DropsReplyAfterCallerTimeout pins that a reply which
+// outlives its waiter never stalls the receive loop. The caller times out and
+// returns; ReceiveData still holds the looked-up channel and must not block on
+// a send nobody will read, otherwise every later JSON-RPC call on that
+// connection times out too. The registered-but-unread entry is exactly the
+// state ReceiveData is in between its lookup and its send, which a black-box
+// test cannot reach without winning that race, so the test recreates it.
+func Test_ReceiveData_DropsReplyAfterCallerTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+
+	connCh := make(chan net.Conn, 1)
+	requestIDs := make(chan string, 8)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		connCh <- conn
+		reader := bufio.NewReader(conn)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal([]byte(line), &req) == nil && req.ID != "" {
+				requestIDs <- req.ID
+			}
+		}
+	}()
+
+	c := NewJsonRpc2Client(utils.NewSignalCliApiConfig(), utils.MULTI_ACCOUNT_NUMBER)
+	c.responseTimeout = 150 * time.Millisecond // test seam: the real default is 30s
+	assert.NoError(t, c.Dial(ln.Addr().String(), 1))
+	go c.ReceiveData(utils.MULTI_ACCOUNT_NUMBER, "")
+
+	var wire net.Conn
+	select {
+	case wire = <-connCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("fake daemon never accepted the connection")
+	}
+
+	// First call: the daemon stays silent, the caller gives up.
+	_, err = c.subscribeReceive(utils.MULTI_ACCOUNT_NUMBER)
+	assert.Error(t, err, "the first call must time out")
+	var lateID string
+	select {
+	case lateID = <-requestIDs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no request reached the fake daemon")
+	}
+
+	// Recreate the window: the entry for the timed-out id is still visible to
+	// ReceiveData, but no caller reads the channel any more.
+	orphan := make(chan JsonRpc2MessageResponse)
+	c.receivedResponsesMutex.Lock()
+	c.receivedResponsesById[lateID] = orphan
+	c.receivedResponsesMutex.Unlock()
+
+	// The daemon answers only now, long after the caller timed out.
+	lateReply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":1}`+"\n", lateID)
+	_, err = wire.Write([]byte(lateReply))
+	assert.NoError(t, err)
+
+	// A second, normal request on the same connection must still get through.
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.subscribeReceive(utils.MULTI_ACCOUNT_NUMBER)
+		done <- err
+	}()
+	var nextID string
+	select {
+	case nextID = <-requestIDs:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second request never reached the fake daemon")
+	}
+	reply := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":7}`+"\n", nextID)
+	_, err = wire.Write([]byte(reply))
+	assert.NoError(t, err)
+
+	select {
+	case err := <-done:
+		assert.NoError(t, err, "second request failed — the loop is stuck on the stale reply")
+	case <-time.After(2 * time.Second):
+		t.Fatal("second request never completed — the receive loop is stuck on the stale reply")
+	}
+}
+
 // Test_GetRaw_ConcurrentRepliesAreRouted keeps several requests in flight at
 // once: ReceiveData looks up and removes entries in receivedResponsesById while
 // getRaw registers and deletes them. Run with -race, this fails when the lookup
