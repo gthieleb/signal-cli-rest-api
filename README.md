@@ -129,8 +129,10 @@ curl -X GET 'http://localhost:8080/v1/messages/+NUMBER?limit=100&offset=0'
 Query parameters:
 - `limit` - Max results (1-1000, default: 100)
 - `offset` - Pagination offset (default: 0)
-- `since` - Filter by timestamp (unix seconds)
-- `until` - Filter by timestamp (unix seconds)
+- `since` - Filter by timestamp (unix seconds, inclusive)
+- `until` - Filter by timestamp (unix seconds, inclusive)
+- `since_id` - Exclusive cursor on the message row id; with `since_id` the rows are ordered by `messages.id`, so a gap-free walk needs `since_id` together with `order=asc` (the default `desc` returns the newest rows above the cursor first)
+- `order` - Sort order: with `since_id` by `messages.id`, otherwise by `(timestamp, id)`. `asc` or `desc` (default: `desc`)
 - `sender` - Filter by sender number
 - `group` - Filter by group ID
 - `type` - Filter by type (text, attachment, reaction, edit)

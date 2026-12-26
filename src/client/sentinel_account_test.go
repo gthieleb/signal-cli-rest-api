@@ -5,10 +5,45 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/bbernhard/signal-cli-rest-api/utils"
 	"github.com/stretchr/testify/assert"
 )
+
+// recvWithin fails the test instead of hanging when an expected step never
+// happens, so a broken handshake reports where it stopped.
+func recvWithin[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		var zero T
+		return zero
+	}
+}
+
+// waitForResponseRegistration blocks until getRaw is waiting for the reply to
+// the request it just sent. getRaw installs the response channel before it
+// writes the request, so the reply can no longer be dropped on arrival; this
+// helper still keeps the fake daemon's answer behind a deliberate handshake
+// instead of a photo finish, which is what made the test flaky before.
+func waitForResponseRegistration(t *testing.T, c *JsonRpc2Client) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		c.receivedResponsesMutex.Lock()
+		pending := len(c.receivedResponsesById)
+		c.receivedResponsesMutex.Unlock()
+		if pending > 0 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("client never registered a response channel for the sent request")
+}
 
 // Test_SubscribeReceive_SentinelOmitsAccountParam verifies the
 // MULTI_ACCOUNT_NUMBER sentinel is NOT serialized as params.account —
@@ -16,12 +51,16 @@ import (
 // managers + future ones) only without the account param; with the
 // sentinel it fails NotRegistered (cluster incident 2026-10-09).
 func Test_SubscribeReceive_SentinelOmitsAccountParam(t *testing.T) {
-	// Given: a fake json-rpc daemon that records the raw request line
+	// Given: a fake json-rpc daemon that records the raw request line.
+	// Listen returns an already-listening socket, so the dial below can never
+	// run ahead of the listener; the daemon's reply waits for a signal that
+	// only fires once the client is ready to receive it.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	assert.NoError(t, err)
 	defer func() { _ = ln.Close() }()
 
 	reqCh := make(chan []byte, 1)
+	replyCh := make(chan struct{})
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -31,6 +70,7 @@ func Test_SubscribeReceive_SentinelOmitsAccountParam(t *testing.T) {
 		buf := make([]byte, 4096)
 		n, _ := conn.Read(buf)
 		reqCh <- buf[:n]
+		<-replyCh
 		// reply with the same request id so getRaw's routing matches
 		var req struct {
 			ID string `json:"id"`
@@ -48,12 +88,24 @@ func Test_SubscribeReceive_SentinelOmitsAccountParam(t *testing.T) {
 	go c.ReceiveData(utils.MULTI_ACCOUNT_NUMBER, "")
 
 	// When: subscribing with the sentinel
-	id, err := c.subscribeReceive(utils.MULTI_ACCOUNT_NUMBER)
+	type subscribeResult struct {
+		id  int64
+		err error
+	}
+	done := make(chan subscribeResult, 1)
+	go func() {
+		id, err := c.subscribeReceive(utils.MULTI_ACCOUNT_NUMBER)
+		done <- subscribeResult{id: id, err: err}
+	}()
 
-	// Then: call succeeds and the wire request carries no account param
-	assert.NoError(t, err)
-	assert.Equal(t, int64(7), id)
-	raw := <-reqCh
+	// Then: the call succeeds and the wire request carries no account param
+	raw := recvWithin(t, reqCh, "the subscribeReceive request on the wire")
+	waitForResponseRegistration(t, c)
+	close(replyCh)
+	res := recvWithin(t, done, "the subscribeReceive result")
+
+	assert.NoError(t, res.err)
+	assert.Equal(t, int64(7), res.id)
 	var req map[string]any
 	assert.NoError(t, json.Unmarshal(raw, &req))
 	params, ok := req["params"].(map[string]any)
